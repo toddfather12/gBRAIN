@@ -44,9 +44,9 @@ export const DEFAULT_DIMENSIONS: string[] = [
  * `--slot-a-model`, `--slot-b-model`, `--slot-c-model` on the CLI.
  */
 export const DEFAULT_SLOTS: SlotConfig[] = [
-  { id: 'A', model: 'openai:gpt-4o' },
+  { id: 'A', model: 'openai:gpt-5.2' },
   { id: 'B', model: 'anthropic:claude-opus-4-7' },
-  { id: 'C', model: 'google:gemini-1.5-pro' },
+  { id: 'C', model: 'google:gemini-2.0-flash' },
 ];
 
 export interface SlotConfig {
@@ -333,12 +333,11 @@ export function estimateCost(slots: SlotConfig[], cycles: number, maxTokens: num
     return p ? { in: p.input, out: p.output } : undefined;
   };
   const PRICING: Record<string, { in: number; out: number } | undefined> = {
-    'openai:gpt-4o': { in: 2.5, out: 10.0 },
+    'openai:gpt-5.2': { in: 1.25, out: 5.0 },
     'openai:gpt-4o-mini': { in: 0.15, out: 0.6 },
     'anthropic:claude-opus-4-7': anthropicPrice('claude-opus-4-7'),
     'anthropic:claude-sonnet-4-6': anthropicPrice('claude-sonnet-4-6'),
     'anthropic:claude-haiku-4-5-20251001': anthropicPrice('claude-haiku-4-5-20251001'),
-    'google:gemini-1.5-pro': { in: 1.25, out: 5.0 },
     'google:gemini-2.0-flash': { in: 0.1, out: 0.4 },
     'together:meta-llama/Llama-3.3-70B-Instruct-Turbo': { in: 0.88, out: 0.88 },
     'deepseek:deepseek-chat': { in: 0.14, out: 0.28 },
