@@ -27,7 +27,7 @@
 
 import { BaseCyclePhase, type ScopedReadOpts, type BasePhaseOpts } from './base-phase.ts';
 import { chat as gatewayChat } from '../ai/gateway.ts';
-import { gateVoice, type VoiceGateGenerator, type VoiceGateJudge } from '../calibration/voice-gate.ts';
+import { gateVoice, defaultJudge as defaultVoiceGateJudge, type VoiceGateGenerator, type VoiceGateJudge } from '../calibration/voice-gate.ts';
 import { patternStatementTemplate, type PatternStatementSlots } from '../calibration/templates.ts';
 // v0.41 T10 — domain widening. The aggregator module resolves the active
 // pack's calibration_domains declarations into per-domain Brier+accuracy+
@@ -89,10 +89,11 @@ export type PatternStatementsGenerator = (input: {
   holder: string;
   attempt: number;
   feedback?: string;
+  modelHint?: string;
 }) => Promise<string[]>;
 
 /** Generator function for bias tags (test seam). */
-export type BiasTagsGenerator = (patterns: string[]) => Promise<string[]>;
+export type BiasTagsGenerator = (patterns: string[], modelHint?: string) => Promise<string[]>;
 
 export interface CalibrationProfileOpts extends BasePhaseOpts {
   /** Holder to generate the profile for. Default 'garry'. */
@@ -146,7 +147,7 @@ export async function defaultPatternsGenerator(input: {
 }
 
 /** Production bias-tags generator. */
-export async function defaultBiasTagsGenerator(patterns: string[]): Promise<string[]> {
+export async function defaultBiasTagsGenerator(patterns: string[], modelHint?: string): Promise<string[]> {
   if (patterns.length === 0) return [];
   const prompt = BIAS_TAGS_PROMPT.replace(
     '{PATTERNS_BULLETS}',
@@ -154,6 +155,7 @@ export async function defaultBiasTagsGenerator(patterns: string[]): Promise<stri
   );
   const result = await gatewayChat({
     messages: [{ role: 'user', content: prompt }],
+    ...(modelHint ? { model: modelHint } : {}),
     maxTokens: 200,
   });
   return parseBiasTagsOutput(result.text);
@@ -265,6 +267,7 @@ class CalibrationProfilePhase extends BaseCyclePhase {
         holder,
         attempt,
         ...(feedback !== undefined ? { feedback } : {}),
+        modelHint: modelId,
       });
       return lines.join('\n');
     };
@@ -292,7 +295,8 @@ class CalibrationProfilePhase extends BaseCyclePhase {
         slots: pickFallbackSlots(scorecard),
       },
     };
-    if (opts.voiceGateJudge) gateInput.judge = opts.voiceGateJudge;
+    gateInput.judge = opts.voiceGateJudge
+      ?? ((input) => defaultVoiceGateJudge({ ...input, modelHint: modelId }));
     const gated = await gateVoice<PatternStatementSlots>(gateInput);
 
     result.voice_gate_passed = gated.passed;
@@ -307,7 +311,7 @@ class CalibrationProfilePhase extends BaseCyclePhase {
 
     // Bias tags from the patterns. Best-effort; failure is non-fatal.
     try {
-      result.active_bias_tags = await biasTagsGenerator(result.pattern_statements);
+      result.active_bias_tags = await biasTagsGenerator(result.pattern_statements, modelId);
     } catch (err) {
       result.warnings.push(`bias_tags_generator failed: ${err instanceof Error ? err.message : String(err)}`);
     }
