@@ -84,4 +84,43 @@ describe.skipIf(skip)('PostgresEngine.disconnect idempotency', () => {
     // _connectionStyle was reset to null.
     await expect(engine.disconnect()).resolves.toBeUndefined();
   });
+
+  test('v0.41+ lint-phase fix: module-style engine disconnect() does NOT tear down singleton (FIRST call)', async () => {
+    // Background: a fresh engine created mid-cycle by resolveLintContentSanity
+    // (lint.ts:319) shares the module-level singleton via engine.connect({})
+    // with no explicit URL. Pre-fix, its finally block called engine.disconnect()
+    // which fell through to db.disconnect(), killing the singleton the cycle
+    // was using. Every subsequent phase then ran against a dead pool.
+    //
+    // Post-fix: a module-style engine's FIRST disconnect releases its
+    // _connectionStyle reference but does NOT call db.disconnect(). The
+    // singleton stays alive for any sibling code paths still using it.
+    //
+    // This is the regression test for the lint-phase disconnect bug class.
+
+    // Re-establish module-level connection (the cycle's singleton).
+    await db.connect({ database_url: DATABASE_URL! });
+
+    // Sanity: singleton is alive before we create the lint engine.
+    const sanity = await db.getConnection().unsafe('SELECT 1 as ok');
+    expect((sanity[0] as unknown as { ok: number }).ok).toBe(1);
+
+    // A FRESH engine that shares the module singleton (no poolSize → 'module').
+    // This mimics resolveLintContentSanity creating its own engine to probe DB
+    // config mid-cycle, then disconnecting in finally.
+    const lintEngine = new PostgresEngine();
+    await lintEngine.connect({ database_url: DATABASE_URL! });
+
+    // The act: lint-engine disconnects on phase completion.
+    // Pre-fix this killed the singleton; post-fix it just releases the ref.
+    await lintEngine.disconnect();
+
+    // CRITICAL: module-level singleton is STILL alive after lint engine's
+    // disconnect. The cycle's downstream phases (extract, embed,
+    // conversation_facts_backfill) must still be able to use db.getConnection().
+    //
+    // Pre-fix this throws: "No database connection: connect() has not been called."
+    const after = await db.getConnection().unsafe('SELECT 1 as ok');
+    expect((after[0] as unknown as { ok: number }).ok).toBe(1);
+  });
 });

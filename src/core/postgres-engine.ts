@@ -207,7 +207,25 @@ export class PostgresEngine implements BrainEngine {
       return;
     }
     if (this._connectionStyle === 'module') {
-      await db.disconnect();
+      // v0.41+ lint-phase bug class fix — DO NOT call db.disconnect()
+      // here. The module-level singleton's lifecycle is owned by the CLI
+      // top-level (src/cli.ts finally{} block), NOT by individual engine
+      // instances that happen to share it.
+      //
+      // Pre-fix: a fresh engine created mid-cycle (e.g., by
+      // resolveLintContentSanity at src/commands/lint.ts:319 inside the
+      // cycle's lint phase) would call db.disconnect() in its own
+      // finally block, tearing down the singleton the cycle was using.
+      // Every subsequent phase then ran against a dead pool — visible
+      // as `extract.links_fs` silently dropping link batches with
+      // "connection blip, retrying" messages, and
+      // `conversation_facts_backfill` aborting with
+      // "connect() has not been called".
+      //
+      // Post-fix: instance-level disconnect just releases this
+      // instance's reference. The module singleton stays alive for any
+      // sibling code paths still using it. Process-exit cleanup is
+      // db.disconnect()'s job, called explicitly at the CLI boundary.
       this._connectionStyle = null;
     }
     // else: nothing to disconnect (already done or never connected)
