@@ -207,25 +207,32 @@ export class PostgresEngine implements BrainEngine {
       return;
     }
     if (this._connectionStyle === 'module') {
-      // v0.41+ lint-phase bug class fix — DO NOT call db.disconnect()
-      // here. The module-level singleton's lifecycle is owned by the CLI
-      // top-level (src/cli.ts finally{} block), NOT by individual engine
-      // instances that happen to share it.
+      // v0.41+ lint-phase bug class fix — `db.disconnect()` is now
+      // refcounted (see src/core/db.ts). Each PostgresEngine that
+      // piggybacks on the module singleton bumped the refcount on
+      // connect; this call decrements it. The actual `sql.end()` only
+      // fires when the LAST live engine releases its reference.
       //
-      // Pre-fix: a fresh engine created mid-cycle (e.g., by
-      // resolveLintContentSanity at src/commands/lint.ts:319 inside the
-      // cycle's lint phase) would call db.disconnect() in its own
-      // finally block, tearing down the singleton the cycle was using.
-      // Every subsequent phase then ran against a dead pool — visible
-      // as `extract.links_fs` silently dropping link batches with
-      // "connection blip, retrying" messages, and
+      // Pre-refcount: a fresh engine created mid-cycle (e.g., by
+      // resolveLintContentSanity at src/commands/lint.ts:319 inside
+      // the cycle's lint phase) would call db.disconnect() in its
+      // own finally block, tearing down the singleton the cycle was
+      // using. Every subsequent phase then ran against a dead pool —
+      // visible as `extract.links_fs` silently dropping link batches
+      // with "connection blip, retrying" messages, and
       // `conversation_facts_backfill` aborting with
       // "connect() has not been called".
       //
-      // Post-fix: instance-level disconnect just releases this
-      // instance's reference. The module singleton stays alive for any
-      // sibling code paths still using it. Process-exit cleanup is
-      // db.disconnect()'s job, called explicitly at the CLI boundary.
+      // The earlier v1 patch (PR #1546 first commit) removed this
+      // db.disconnect() call entirely. That fixed the lint case but
+      // broke the CLI top-level exit path — `gbrain init` and every
+      // op-dispatch command hung past their natural exit because the
+      // postgres.js pool's keep-alive socket kept Bun's event loop
+      // alive. Refcount is the discriminator both sides needed: this
+      // disconnect is a safe no-op when other engines still hold
+      // references (lint mid-cycle), and a proper close when this is
+      // the last reference (CLI exit).
+      await db.disconnect();
       this._connectionStyle = null;
     }
     // else: nothing to disconnect (already done or never connected)
