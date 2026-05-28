@@ -937,7 +937,11 @@ async function runAutoLink(
     : {};
 
   // Live-mode resolver: per-put throwaway cache, pg_trgm + optional search.
-  const resolver = makeResolver(engine, { mode: 'live' });
+  // Passing opts?.sourceId scopes the fuzzy fallback to the same source the
+  // put_page is targeting — without it, cross-source slug suggestions get
+  // silently dropped at the FK filter and the link looks like it failed to
+  // resolve. Twin of #1436's `tryFuzzyMatch` fix.
+  const resolver = makeResolver(engine, { mode: 'live', sourceId: opts?.sourceId });
   const { candidates, unresolved } = await extractPageLinks(
     slug, fullContent, parsed.frontmatter, parsed.type, resolver,
   );
